@@ -42,9 +42,12 @@ Adafruit_MCP23X17 mcp;
  * 		- komunikat error
  * 			- za krótki (za mała czcionka?)
  * 			- nie wyśrodkowany w pionie
+ * 	ver 1.0.6
+ * 		- uśrednianie SWR na wyjściu
+ * 		- obsługa sygnału TUNE z ATU i wyłączenie reakcji na zbyt wysoki SWR na wyjściu i przed LPFem
  * ver 1.0.5
- *  - nowa tabela korekcji dla BAT41
- *  - pomiary SWR i mocy przed LPF oraz na wejściu (opcja) chyba niedokończone
+ *  - nowa tabela korekcji dla BAT41 oraz MMDL770T1G (parametr)
+ *  - pomiary SWR przed LPF
  * ver 1.0.4
  * 	- możliwość ręcznego uruchomienia wentylatora
  * 	- przełączanie pasm na podstawie kodu DCBA z portu Band Data
@@ -91,6 +94,11 @@ String errorString = "";
 bool genOutputEnable = true;
 bool isFanOn = false;
 
+enum
+{
+	BAT41,
+	MMDL770T1G
+};
 enum
 {
 	MANUAL = 0,
@@ -182,16 +190,23 @@ float pwrReturnValue;
 int temperaturValueI1;
 int temperaturValueI2;
 int temperaturValueI3;
+
 int forwardValue;		// odczyt napięcia padającego z direct couplera
 int forwardValueAvg;	// średnia z napięcia padającego z direct couplera
 int returnValue;		// odczyt napięcia odbitego z direct couplera
 int returnValueAvg;		// średnia napięcia odbitego z direct couplera
+
+int forwardLPFValue;	// odczyt napięcia padającego z direct couplera przed LPF
+int forwardLPFValueAvg;	// średnia z napięcia padającego z direct couplera
+int returnLPFValue;		// odczyt napięcia odbitego z direct couplera przed LPF
+int returnLPFValueAvg;		// średnia napięcia odbitego z direct couplera
+float swrLPFValue;		// SWR przed LPF
 int fwd_calc = 0;		// sumaryczny odczyt
 int rev_calc = 0;
 int p_curr = 0;			// licznik odczytów
 float fwd_pwr;
 float rev_pwr;
-#define SWR_SAMPLES_CNT             1
+#define SWR_SAMPLES_CNT             5
 
 int drawWidgetIndex = 1;
 
@@ -396,7 +411,7 @@ public:
 
 	void setFloat(float value, int dec, int length, bool show, bool ignoreMaxValue = false)
 	{
-		// dec ile po przecinku, lenght długość całkowita
+		// dec ile po przecinku, lenght długość całkowita -> chyba jest ignorowane!
 		if (true)
 		{
 		    char work_str[7];
@@ -791,6 +806,8 @@ InfoBox swrWejBox("SWR", "wej", 20, 380, 32, 125, 1, 3, vgaValueColor, vgaBackgr
 InfoBox swrLPFBox("SWR", "LPF", 320, 380, 32, 125, 1, 3, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 25);
 #endif
 
+InfoBox swrLPFBox("SWR", "LPF", 20, 380, 32, 125, 1, 5, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 25);
+
 InfoBox emptyBox("", "", 470, 380, 32, 125, 6.0, 7.0, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 13);
 
 //InfoBox msgBox("", "", 20, 420, 32, 760, 0, 0, vgaValueColor, vgaBackgroundColor, Grotesk16x32, 14);
@@ -960,6 +977,7 @@ void loop()
 	temperaturBox1.init();
 	temperaturBox2.init();
 	temperaturBox3.init();
+	swrLPFBox.init();
 	msgBox.init();
 	txRxBox.init();
 	pwrBar.init();
@@ -993,6 +1011,9 @@ void loop()
 	temperaturBox2.setInt(temperaturValueI2, 3, true);
 	temperaturBox3.setInt(temperaturValueI3, 3, true);
 	pa1AmperBox.setFloat(pa1AmperValue, 1, 4, true);
+	swrLPFValue = calc_SWR(forwardLPFValueAvg, returnLPFValueAvg);
+	swrLPFBox.setFloat(swrLPFValue, 1, 4, true, false);
+
 	// temperatura1 i temperatura2 i wentylator1
 	//if (temperaturValueI1 >= thresholdTemperaturAirOn1 or temperaturValueI2 >= thresholdTemperaturAirOn1)
 	// temperaturValueI3 - temperatura radiatora
@@ -1436,6 +1457,30 @@ void read_inputs()
 	//forwardValue = analogRead(FWD_PIN);
 	//pwrForwardValue = sq(forwardValue * pwrForwardFactor) / 50;
 	get_pwr();
+
+	forwardLPFValue = correction(3*analogRead(FWD_LPF_PIN), MMDL770T1G);
+	returnLPFValue = correction(3*analogRead(REF_LPF_PIN), MMDL770T1G);
+	if (p_curr < SWR_SAMPLES_CNT)
+	{
+		fwd_calc += forwardLPFValue;
+		rev_calc += returnLPFValue;
+		p_curr++;
+	}
+	else
+	{
+		// Compute average values
+		forwardLPFValueAvg = fwd_calc / SWR_SAMPLES_CNT;
+		//fwd_pwr = sq((forwardValueAvg) * pwrForwardFactor) / 50; NA RAZIE niepotrzebne
+		returnLPFValueAvg = rev_calc / SWR_SAMPLES_CNT;
+		//rev_pwr = sq((returnValueAvg) * pwrReturnFactor) / 50;
+
+		// Reset accumulators and variables for power measurements
+		p_curr = 0;
+		fwd_calc = 0;
+		rev_calc = 0;
+	}
+
+
 	//pwrForwardValue = PWR;
 	// returnValue = analogRead(REF_PIN);
 	// pwrReturnValue = sq(returnValue * pwrReturnFactor) / 50;
@@ -1591,7 +1636,7 @@ void get_pwr()
     Serial.println(Reverse);
     }
 #endif
-    p = correction(Forward * 3);
+    p = correction(Forward * 3, BAT41);
 #ifdef DEBUGi
     if (p > 0)
     {
@@ -1604,6 +1649,7 @@ void get_pwr()
         Forward = 999;
     else
     {
+    	// ToDo brak korekcji dla Forward i Reverse!!!
         Forward = ((Forward + Reverse) * 100) / (Forward - Reverse);
         Serial.print("Forward2: ");
         Serial.println(Forward);
@@ -1646,95 +1692,157 @@ void get_pwr()
  * input: napięcie wejściowe w mV
  * test: z 12V PRek 2,2k na wej direct couplera (sama dioda plus 68k plu dwa razy 68k) i pomiar napięcia przed i za diodą (spadek) przy takim obciążeniu
  */
-int correction(int input)
+int correction(int input, byte dioda = 0)
 {
-#ifdef KOREKCJA_BAT41_10k		// skąd to 10k? a nie 100k? (68k+34k (dwa 68k równolegle))
-	if (input <= 80)		// 74
+	switch (dioda)
 	{
-		return 0;
+		case BAT41:
+			if (input <= 80)		// 74
+				{
+					return 0;
+				}
+				if (input <= 171)	// 145 -> wartości dla MMDL770T1G
+				{
+					input += 205;	// 244
+				}
+				else if (input <= 328)	// 192
+				{
+					input += 215;	// 254
+				}
+				else if (input <= 582)	// 222
+				{
+					input += 226;	// 280
+				}
+				else if (input <= 820)	// 235
+				{
+					input += 241;	// 297
+				}
+				else if (input <= 1100)		// 245
+				{
+					input += 250;	// 310
+				}
+				else if (input <= 2181)		// 268
+				{
+					input += 260;	// 430
+				}
+				else if (input <= 3322)		// 281
+				{
+					input += 270;	// 484
+				}
+				else if (input <= 4623)		// 291
+				{
+					input += 280;	// 530
+				}
+				else if (input <= 5862)		// 299
+				{
+					input += 290;	// 648
+				}
+				else if (input <= 7146)		// 306
+				{
+					input += 300;	// 743
+				}
+				else if (input <= 8502)	// 310
+				{
+					input += 310;	// 8000; 318
+				}
+				else if (input <= 10500)	// 318
+				{
+					input += 320;	// 840;
+				}
+				else		// 324
+				{
+					input += 330;	// 860
+				}
+			break;
+		case MMDL770T1G:
+			if (input <= 74)		// 74
+				{
+					return 0;
+				}
+				if (input <= 171)	// 145 -> wartości dla MMDL770T1G
+				{
+					input += 145;
+				}
+				else if (input <= 328)	// 192
+				{
+					input += 192;
+				}
+				else if (input <= 582)	// 222
+				{
+					input += 222;
+				}
+				else if (input <= 820)	// 235
+				{
+					input += 235;
+				}
+				else if (input <= 1100)		// 245
+				{
+					input += 245;
+				}
+				else if (input <= 2181)		// 268
+				{
+					input += 268;
+				}
+				else if (input <= 3322)		// 281
+				{
+					input += 281;
+				}
+				else if (input <= 4623)		// 291
+				{
+					input += 291;
+				}
+				else if (input <= 5862)		// 299
+				{
+					input += 299;
+				}
+				else if (input <= 7146)		// 306
+				{
+					input += 306;
+				}
+				else if (input <= 8502)	// 310
+				{
+					input += 310;
+				}
+				else if (input <= 10500)	// 318
+				{
+					input += 318;
+				}
+				else		// 324
+				{
+					input += 324;
+				}
+			break;
+		default:
+		    if (input <= 80)
+		        return 0;
+		    if (input <= 171)
+		        input += 244;
+		    else if (input <= 328)
+		        input += 254;
+		    else if (input <= 582)
+		        input += 280;
+		    else if (input <= 820)
+		        input += 297;
+		    else if (input <= 1100)
+		        input += 310;
+		    else if (input <= 2181)
+		        input += 430;
+		    else if (input <= 3322)
+		        input += 484;
+		    else if (input <= 4623)
+		        input += 530;
+		    else if (input <= 5862)
+		        input += 648;
+		    else if (input <= 7146)
+		        input += 743;
+		    else if (input <= 8502)
+		        input += 800;
+		    else if (input <= 10500)
+		        input += 840;
+		    else
+		        input += 860;
+		break;
 	}
-	if (input <= 171)	// 145 -> wartości dla MMDL770T1G
-	{
-		input += 205;	// 244
-	}
-	else if (input <= 328)	// 192
-	{
-		input += 215;	// 254
-	}
-	else if (input <= 582)	// 222
-	{
-		input += 226;	// 280
-	}
-	else if (input <= 820)	// 235
-	{
-		input += 241;	// 297
-	}
-	else if (input <= 1100)		// 245
-	{
-		input += 250;	// 310
-	}
-	else if (input <= 2181)		// 268
-	{
-		input += 260;	// 430
-	}
-	else if (input <= 3322)		// 281
-	{
-		input += 270;	// 484
-	}
-	else if (input <= 4623)		// 291
-	{
-		input += 280;	// 530
-	}
-	else if (input <= 5862)		// 299
-	{
-		input += 290;	// 648
-	}
-	else if (input <= 7146)		// 306
-	{
-		input += 300;	// 743
-	}
-	else if (input <= 8502)	// 310
-	{
-		input += 310;	// 8000; 318
-	}
-	else if (input <= 10500)	// 318
-	{
-		input += 320;	// 840;
-	}
-	else		// 324
-	{
-		input += 330;	// 860
-	}
-#else
-    if (input <= 80)
-        return 0;
-    if (input <= 171)
-        input += 244;
-    else if (input <= 328)
-        input += 254;
-    else if (input <= 582)
-        input += 280;
-    else if (input <= 820)
-        input += 297;
-    else if (input <= 1100)
-        input += 310;
-    else if (input <= 2181)
-        input += 430;
-    else if (input <= 3322)
-        input += 484;
-    else if (input <= 4623)
-        input += 530;
-    else if (input <= 5862)
-        input += 648;
-    else if (input <= 7146)
-        input += 743;
-    else if (input <= 8502)
-        input += 800;
-    else if (input <= 10500)
-        input += 840;
-    else
-        input += 860;
-#endif
     return input;
 }
 void switch_bands()

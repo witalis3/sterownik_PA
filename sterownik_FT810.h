@@ -13,7 +13,7 @@
 //#define CZAS_PETLI		// wyklucza użycie gniazda RS232
 //#define ACS712
 #define ACS713
-#define KOREKCJA_BAT41_10k
+// #define KOREKCJA_BAT41_10k // skąd to 10k? a nie 100k? (68k+34k (dwa 68k równolegle))
 
 /*
  * wejścia/wyjścia cyfrowe:
@@ -46,6 +46,7 @@
 #define FAN2_PIN			11	// drugi bieg wentylatora
 #define FAN3_PIN			10	// trzeci bieg wentylatora
 #define CZAS_PETLI_PIN		19	// RxD1 PD2
+//#define SWR_SAMPLES_CNT             5
 
 // wejścia do dekodowania pasm (sygnały z TRXa)
 #define BAND0_PIN			29	// bit0 <-> A
@@ -65,6 +66,8 @@
 #define FWD_we_PIN			A8		// forward na wejściu
 #define REF_we_PIN			A9		// odbita na wejściu
 #endif
+#define FWD_LPF_PIN			A3		// forward przed LPF
+#define REF_LPF_PIN			A4		// odbita przed LPF
 
 #define FWD_PIN				A6		// forward na antenie 	J2->3
 #define REF_PIN				A7		// odbita na antenie 	J2->2
@@ -130,7 +133,7 @@ int getTemperatura(uint8_t pin, int Rf);
 int get_forward();
 int get_reverse();
 void get_pwr();
-int correction(int input);
+int correction(int input, byte dioda);
 void switch_bands();
 byte readDataPort();
 
