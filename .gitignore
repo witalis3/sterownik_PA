@@ -1,2 +1,29 @@
+# Kompilacja i pliki wyjściowe
+# (uwaga: gitignore nie zna komentarzy w linii — komentarz robi z wzorca śmieć)
+/build/
 /Release/
-/sloeber.ino.cpp
+/Debug/
+/Default/
+/bin/
+
+# Katalogi robocze Sloebera (relikt — nie commitowane)
+/core/
+/libraries/
+
+# Pliki środowiska i indeksowania
+/.settings/
+/.cache/
+/.local/
+/dumps/
+*.automed
+*.o
+*.d
+*.elf
+*.hex
+*.eep
+
+# Pliki systemowe OS
+.DS_Store
+Thumbs.db
+sloeber.ino.cpp
+spec.d
