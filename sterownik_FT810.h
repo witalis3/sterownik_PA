@@ -8,7 +8,6 @@
 #ifndef STEROWNIK_FT81X_H_
 #define STEROWNIK_FT81X_H_
 
-//#define SP2FP
 //#define DEBUG		// na RxD1 (złącze J7 RS232 PIN 3)
 //#define CZAS_PETLI		// wyklucza użycie gniazda RS232
 //#define ACS712
@@ -20,14 +19,6 @@
  * D0, D1, D2, D3 wolne...
  *
  */
-#ifdef SP2FP
-#define WE_ALARMU1_PIN	6
-#define WE_ALARMU2_PIN	7
-#define WE_ALARMU3_PIN	8
-
-#define STBY_stan_PIN 9		// w MCP23017: tu informacja o stanie STBY; aktywny stan wysoki: przy STBY HIGH
-#endif
-
 #define PDPin 				54	// A0 FT810
 #define CS					55	// A1 FT810
 #define WY_ALARMU_PIN		4	// PIN wyłączający zasilanie PA - alarm - stan aktywny wysoki (sterownik J5-2) ToDo
@@ -46,6 +37,7 @@
 #define FAN2_PIN			11	// drugi bieg wentylatora
 #define FAN3_PIN			10	// trzeci bieg wentylatora
 #define CZAS_PETLI_PIN		19	// RxD1 PD2
+#define TUNE_REQ_PIN		20		// SDA blokada alarmów od wysokiego SWR na czas strojenia ATU (sygnał z ATU); stan aktywny niski; na razie niewykorzystany
 //#define SWR_SAMPLES_CNT             5
 
 // wejścia do dekodowania pasm (sygnały z TRXa)
@@ -124,7 +116,6 @@ void printNumF(float value, byte dec, int x, int y, byte font);
 
 void read_inputs();
 float getTemperatura(uint8_t pin);
-int getTempInt(uint8_t pin);
 void FanController(byte co);
 float calc_SWR(int forward, int ref);
 int getTemperatura(uint8_t pin, int Rf);

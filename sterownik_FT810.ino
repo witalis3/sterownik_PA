@@ -1,35 +1,14 @@
 #include "sterownik_FT810.h"
-
 #include <EEPROM.h>
 #include <SPI.h>
 #include <GD3.h>
 #include <math.h>
-#ifdef SP2FP
-#include "Adafruit_ADS1X15.h"	// 2.4.0
-Adafruit_ADS1115 ads;
-// The ADC input range (or gain) can be changed via the following
-// functions, but be careful never to exceed VDD +0.3V max, or to
-// exceed the upper and lower limits if you adjust the input range!
-// Setting these values incorrectly may destroy your ADC!
-//                                                                ADS1015  ADS1115
-//                                                                -------  -------
-// ads.setGain(GAIN_TWOTHIRDS);  // 2/3x gain +/- 6.144V  1 bit = 3mV      0.1875mV (default)
-// ads.setGain(GAIN_ONE);        // 1x gain   +/- 4.096V  1 bit = 2mV      0.125mV
-// ads.setGain(GAIN_TWO);        // 2x gain   +/- 2.048V  1 bit = 1mV      0.0625mV
-// ads.setGain(GAIN_FOUR);       // 4x gain   +/- 1.024V  1 bit = 0.5mV    0.03125mV
-// ads.setGain(GAIN_EIGHT);      // 8x gain   +/- 0.512V  1 bit = 0.25mV   0.015625mV
-// ads.setGain(GAIN_SIXTEEN);    // 16x gain  +/- 0.256V  1 bit = 0.125mV  0.0078125mV
-
-#include "Adafruit_MCP23X17.h"	// 2.1.0
-Adafruit_MCP23X17 mcp;
-#endif
-
 /*
  * schemat sterownika:
  * 		stary	-> "C:\KICAD\projekty\PA_500W\PA_500W_3\sterownik_FT810_SP3JDZ\sterownik_FT810_SP3JDZ.kicad_pro"
  *		nowy 	-> " C:\KICAD\projekty\PA_500W\PA_500W_#2\sterownik_FT810_PA_#2\sterownik_FT810_PA_#2.kicad_sch"
  *
- * #define STORAGE             1 -> musi być!! (dla 0 brak obrazu ;-))
+ * #define STORAGE             1 -> musi być!! (dla 0 brak obrazu ;-)) (w bibliotece GD3)
  *
  * ToDo
  * - zaległe(?) -> do ponownego sprawdzenia
@@ -43,8 +22,11 @@ Adafruit_MCP23X17 mcp;
  * 			- za krótki (za mała czcionka?)
  * 			- nie wyśrodkowany w pionie
  * 	ver 1.0.6
+ * 		- nowy alarm: PA DISS -> zbyt mała sprawność (40-50%??)
+ * 			- dla mocy powyżej 100W
  * 		- uśrednianie SWR na wyjściu
  * 		- obsługa sygnału TUNE z ATU i wyłączenie reakcji na zbyt wysoki SWR na wyjściu i przed LPFem
+ * 			- przewód pełny zastosować pomiędzy ATU i PA (dodatkowa linia dla TUNE REQ)
  * ver 1.0.5
  *  - nowa tabela korekcji dla BAT41 oraz MMDL770T1G (parametr)
  *  - pomiary SWR przed LPF
@@ -74,7 +56,6 @@ Adafruit_MCP23X17 mcp;
 
 #define PEP_TIME	10
 unsigned long pep_time = 0;
-
 
 // Define some colors
 // Help under http://www.barth-dev.de/online/rgb565-color-picker/
@@ -132,24 +113,6 @@ enum
 	LPF6_PIN,
 	LPF7_PIN
 };
-#ifdef SP2FP
-enum
-{
-	BPF160_PIN = 20,
-	BPF80_PIN = 21,
-	BPF60_PIN = 22,
-	BPF40_PIN = 23,
-	BPF30_PIN = 24,
-	BPF20_PIN = 25,
-	BPF17_PIN = 26,
-	BPF15_PIN = 27,
-	BPF12_PIN = 3,
-	BPF10_PIN = 4,
-	BPF6_PIN = 5
-};
-byte BPF_PIN[BAND_NUM] = {BPF160_PIN, BPF80_PIN, BPF60_PIN, BPF40_PIN, BPF30_PIN, BPF20_PIN, BPF17_PIN, BPF15_PIN, BPF12_PIN, BPF10_PIN, BPF6_PIN};
-
-#endif
 
 const char * BAND[BAND_NUM] = {"160m", "80m", "60m", "40m", "30m", "20m","17m", "15m","12m", "10m", "6m"};
 
@@ -240,9 +203,8 @@ int Rf1 = 1794;				// rezystancja rezystora szeregowego z termistorem -> zmierzy
 int Rf2 = 1798;				// rezystancja rezystora szeregowego z termistorem -> zmierzyć
 int Rf3 = 1800;				// rezystancja rezystora szeregowego z termistorem -> zmierzyć
 
-
-/* zmienne do pomiaru mocy i swr
- *
+/*
+ *  zmienne do pomiaru mocy i swr
  */
 int PWR, SWR;
 byte K_Mult = 24;	// ilość zwojów w transformatorze direct couplera
@@ -352,7 +314,6 @@ public:
 
 	void init()
 	{
-		// Called by main setup
 		// Background
 		GD.Tag(_tag);
 		GD.Begin(RECTS);
@@ -389,7 +350,6 @@ public:
 		int unitLength = String(_unit).length();
 		GD.VertexTranslateX(0*16);
 		GD.cmd_text(_xPos + (_width - unitLength * unitFontXsize) - _xPadding, _yPos + _yPadding + unitFontYsize + 1, SmallFont, 0, _unit);
-
 		//GD.cmd_text(_xPos - translateX + (_width - unitLength * unitFontXsize) - _xPadding, _yPos + _yPadding + unitFontYsize + 1, franklingothic_normal, 0, _unit);
 		GD.VertexTranslateX(0*16);
 	}
@@ -780,8 +740,6 @@ public:
 
 };
 
-
-
 PushButton Down(20, 20, 165, 72, 1);
 PushButton Up(185, 20, 165, 72, 2);
 //InfoBox bandBox("LPF", "m", 20, 120, 72, 330, 0, 0, vgaValueColor, vgaBackgroundColor, GroteskBold32x64, 3);
@@ -798,13 +756,7 @@ InfoBox temperaturBox3("Radiator", "`C", 320, 340, 32, 125, 10, thresholdTempera
 InfoBox airBox1("AIR1", "", 470, 340, 32, 125, 2, 3, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 7);
 
 //InfoBox pa2AmperBox("PA 2", "A", 170, 380, 32, 125, 0, 24.9, vgaValueColor, vgaBackgroundColor, GroteskBold16x32);
-
 //InfoBox drainVoltageBox("DRAIN", "V", 20, 340, 32, 125, 48, 54, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 5);
-
-#ifdef SP2FP
-InfoBox swrWejBox("SWR", "wej", 20, 380, 32, 125, 1, 3, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 24);
-InfoBox swrLPFBox("SWR", "LPF", 320, 380, 32, 125, 1, 3, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 25);
-#endif
 
 InfoBox swrLPFBox("SWR", "LPF", 20, 380, 32, 125, 1, 5, vgaValueColor, vgaBackgroundColor, GroteskBold16x32, 25);
 
@@ -817,13 +769,11 @@ InfoBox txRxBox("", "", 645, 340, 72, 135, 8, 9, vgaValueColor, vgaBackgroundCol
 //DisplayBar pwrBar("PWR", "W", 20, 126, 80, 760, 0, 750, 225, 525, vgaBarColor, vgaBackgroundColor, 10, 18);      // Wybor zakresu do 0,75kW
 //DisplayBar pwrBar("PWR", "W", 20, 126, 80, 760, 0, 650, 195, 455, vgaBarColor, vgaBackgroundColor, 10, 18);      // Wybor zakresu do 0,65kW
 DisplayBar pwrBar("PWR", "W", 20, 126, 80, 760, 0, 600, 240, 420, vgaBarColor, vgaBackgroundColor, 10, 18);      // Wybor zakresu do 0,5kW
-
 DisplayBar swrBar("SWR", "", 20, 226, 80, 760, 1, 5, 3, 4, vgaBarColor, vgaBackgroundColor, 16, 21);
 
 void setup()
 {
 #ifdef DEBUG
-	Serial.begin(115200);	// RS232 na wirtualnym złączu (USB)
 	Serial1.begin(115200);	// RS232 na złączu J7
 	Serial1.println("setup");
 #endif
@@ -890,26 +840,6 @@ void setup()
 	pinMode(BAND2_PIN, INPUT);
 	pinMode(BAND3_PIN, INPUT);
 
-#ifdef SP2FP
-	if (not ads.begin())
-	{
-		errorString = "brak połączenia z ADS1115";
-	}
-	if (mcp.begin_I2C())
-	{
-		mcp.pinMode(WE_ALARMU1_PIN, INPUT_PULLUP);
-		mcp.pinMode(WE_ALARMU2_PIN, INPUT_PULLUP);
-		mcp.pinMode(WE_ALARMU3_PIN, INPUT_PULLUP);
-		mcp.pinMode(STBY_stan_PIN, OUTPUT);
-	}
-	else
-	{
-		errorString = "brak połączenia z MCP23017";
-	}
-#endif
-
-
-
 	pinMode(PDPin, OUTPUT);
 	digitalWrite(PDPin, HIGH);
 	delay(20);
@@ -919,7 +849,9 @@ void setup()
 	delay(20);
 
 	GD.begin(1);
+#ifdef DEBUG
 	Serial1.println("GD.begin");
+#endif
 	GD.cmd_setrotate(0);
 	GD.ClearColorRGB(0x103000);
 	GD.Clear();
@@ -992,18 +924,14 @@ void loop()
 
 	read_inputs();
 #ifdef DEBUGi
-	if (true)
-	{
 		Serial1.print("temp3: ");
 		Serial1.println(temperaturValueI3);
 		Serial1.print("power: ");
 		Serial1.println(pwrForwardValue);
-	}
 #endif
 
 	pwrBar.setValue(PWR, true, true);
 
-	//swrValue = calc_SWR(forwardValue, returnValue);
 //	swrBar.setValue(SWR/100.0, true, false);
 	swrBar.setValue(SWR/100.0, true, true);
 
@@ -1012,7 +940,7 @@ void loop()
 	temperaturBox3.setInt(temperaturValueI3, 3, true);
 	pa1AmperBox.setFloat(pa1AmperValue, 1, 4, true);
 	swrLPFValue = calc_SWR(forwardLPFValueAvg, returnLPFValueAvg);
-	swrLPFBox.setFloat(swrLPFValue, 1, 4, true, false);
+	swrLPFBox.setFloat(swrLPFValue, 1, 4, true, true);
 
 	// temperatura1 i temperatura2 i wentylator1
 	//if (temperaturValueI1 >= thresholdTemperaturAirOn1 or temperaturValueI2 >= thresholdTemperaturAirOn1)
@@ -1443,21 +1371,13 @@ float getTemperatura0(uint8_t pin)
 #endif
 	return temp;
 }
-int getTempInt(uint8_t pin)
-{
-	int t_in = analogRead(pin);
-	//unsigned int tt = 500*t_in;
-	int temp = 500L*t_in/1023;
-	return temp;
-}
 void read_inputs()
 {
 	//-----------------------------------------------------------------------------
 	// Read all inputs
-	//forwardValue = analogRead(FWD_PIN);
-	//pwrForwardValue = sq(forwardValue * pwrForwardFactor) / 50;
 	get_pwr();
 
+// pomiar SWR przed LPF:
 	forwardLPFValue = correction(3*analogRead(FWD_LPF_PIN), MMDL770T1G);
 	returnLPFValue = correction(3*analogRead(REF_LPF_PIN), MMDL770T1G);
 	if (p_curr < SWR_SAMPLES_CNT)
@@ -1470,9 +1390,7 @@ void read_inputs()
 	{
 		// Compute average values
 		forwardLPFValueAvg = fwd_calc / SWR_SAMPLES_CNT;
-		//fwd_pwr = sq((forwardValueAvg) * pwrForwardFactor) / 50; NA RAZIE niepotrzebne
 		returnLPFValueAvg = rev_calc / SWR_SAMPLES_CNT;
-		//rev_pwr = sq((returnValueAvg) * pwrReturnFactor) / 50;
 
 		// Reset accumulators and variables for power measurements
 		p_curr = 0;
@@ -1481,18 +1399,13 @@ void read_inputs()
 	}
 
 
-	//pwrForwardValue = PWR;
-	// returnValue = analogRead(REF_PIN);
-	// pwrReturnValue = sq(returnValue * pwrReturnFactor) / 50;
 #ifdef DEBUGi
 	Serial1.print("forwardValue: ");
 	Serial1.println(forwardValue);
 	//Serial1.print("returnValue: ");
 	//Serial1.println(returnValue);
 #endif
-	// temperaturValueI1 = getTempInt(TEMP1_PIN);
 	temperaturValueI1 = getTemperatura(TEMP1_PIN, Rf1);		// z termistora na tranzystorze Q1
-	//temperaturValueI2 = getTempInt(TEMP2_PIN);
 	temperaturValueI2 = getTemperatura(TEMP2_PIN, Rf2);	// temperatura tranzystora Q2
 	temperaturValueI3 = getTemperatura(TEMP3_PIN, Rf3);	// temperatura radiatora
 	pttValue = not digitalRead(WE_PTT_PIN);					// aktywny stan niski
@@ -1627,21 +1540,21 @@ void get_pwr()
 #ifdef DEBUG
     if (Forward > 0)
     {
-    Serial.print("Forward: ");
-    Serial.println(Forward);
+    Serial1.print("Forward: ");
+    Serial1.println(Forward);
     }
     if (Reverse > 0)
     {
-    Serial.print("Reverse: ");
-    Serial.println(Reverse);
+    Serial1.print("Reverse: ");
+    Serial1.println(Reverse);
     }
 #endif
     p = correction(Forward * 3, BAT41);
 #ifdef DEBUGi
     if (p > 0)
     {
-    Serial.print("p: ");
-    Serial.println(p);
+    Serial1.print("p: ");
+    Serial1.println(p);
     }
 #endif
 
@@ -1651,9 +1564,10 @@ void get_pwr()
     {
     	// ToDo brak korekcji dla Forward i Reverse!!!
         Forward = ((Forward + Reverse) * 100) / (Forward - Reverse);
-        Serial.print("Forward2: ");
-        Serial.println(Forward);
-
+#ifdef DEBUG
+        Serial1.print("Forward2: ");
+        Serial1.println(Forward);
+#endif
         if (Forward > 999)
             Forward = 999;
     }
@@ -1668,8 +1582,8 @@ void get_pwr()
 #ifdef DEBUGi
     if (PWR > 0)
     {
-    Serial.print("PWR: ");
-    Serial.println(PWR);
+    Serial1.print("PWR: ");
+    Serial1.println(PWR);
     }
 #endif
     if (PWR < 5)
@@ -1681,8 +1595,8 @@ void get_pwr()
 #ifdef DEBUG
     if (PWR > 50)
     {
-        Serial.print("SWR: ");
-        Serial.println(SWR);
+        Serial1.print("SWR: ");
+        Serial1.println(SWR);
     }
 #endif
     return;
@@ -1690,7 +1604,7 @@ void get_pwr()
 /*
  * korekcja na spadek napięcia na diodzie
  * input: napięcie wejściowe w mV
- * test: z 12V PRek 2,2k na wej direct couplera (sama dioda plus 68k plu dwa razy 68k) i pomiar napięcia przed i za diodą (spadek) przy takim obciążeniu
+ * test (generowanie tabeli wartości): z 12V PRek 2,2k na wej direct couplera (sama dioda plus 68k plu dwa razy 68k) i pomiar napięcia przed i za diodą (spadek) przy takim obciążeniu
  */
 int correction(int input, byte dioda = 0)
 {
@@ -1880,8 +1794,8 @@ byte readDataPort()
     DataPort Codes
     Band    Code
             DCBA
-    160m    0001
-    80m     0010    // 3,8 MHz
+    160m   0001
+    80m     0010
     40m     0011
     30m     0100
     20m     0101
@@ -1889,10 +1803,10 @@ byte readDataPort()
     15m     0111
     12m     1000
     10m     1001
-    6m      1010
+    6m      	 1010
     60m     1011
 
-    80m     1100    // 3,5MHz na pasmo 80m dwa kody -> dla skrzynki antenowej -> dwa ustawienia
+    // 80m     1100    // 3,5MHz na pasmo 80m dwa kody -> dla skrzynki antenowej -> dwa ustawienia -> NIEAKTUALNE!; nie ma kodu 12! (1100)
 
     D -> BAND3
     C -> BAND2
@@ -1941,9 +1855,6 @@ byte readDataPort()
 			break;
 		case 11:
 			kod = BAND_60;
-			break;
-		case 12:
-			kod = BAND_80;
 			break;
 		default:
 			kod = BAND_80;
